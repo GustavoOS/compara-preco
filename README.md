@@ -71,6 +71,30 @@ Cada consulta bem-sucedida é salva no SQLite com horário de extração. O prog
 usa um navegador headless isolado por loja; consulta os links de cada loja em
 sequência e processa lojas diferentes em paralelo.
 
+## Logs
+
+O aplicativo grava logs em `compara-preco.log`, normalmente no diretório atual.
+Se `COMPARA_PRECO_DB` apontar para outro caminho, o log padrão fica no mesmo
+diretório do banco. Para escolher outro arquivo, defina `COMPARA_PRECO_LOG_FILE`
+antes de iniciar. Por exemplo:
+
+```sh
+COMPARA_PRECO_LOG_FILE="$HOME/compara-preco/logs/app.log" uv run compara-preco
+```
+
+Cada linha inclui data e hora, nível (`INFO`, `WARNING` ou `ERROR`), origem e
+mensagem. Abra o arquivo com um editor de texto ou acompanhe novas mensagens no
+terminal com `tail -f compara-preco.log` (substitua pelo caminho configurado, se
+necessário). O arquivo é rotacionado automaticamente ao atingir 5 MiB e até três
+arquivos antigos são mantidos, com sufixos como `.1`.
+
+Para obter mais detalhes, configure `COMPARA_PRECO_LOG_LEVEL=DEBUG`; os valores
+aceitos são `DEBUG`, `INFO`, `WARNING`, `ERROR` e `CRITICAL`. Exemplo:
+
+```sh
+COMPARA_PRECO_LOG_LEVEL=DEBUG uv run compara-preco
+```
+
 ## Discord e histórico
 
 Os alertas são enviados uma vez quando cada link de loja entra em uma destas
