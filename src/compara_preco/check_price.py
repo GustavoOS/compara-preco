@@ -6,6 +6,17 @@ from compara_preco.selectors.amazon import AMAZON_SELECTORS
 from selenium.webdriver.remote.webdriver import WebDriver
 from selenium.webdriver.remote.webelement import WebElement
 from selenium.webdriver.common.by import By
+from selenium.webdriver.firefox.options import Options
+from selenium import webdriver
+
+
+def create_firefox_driver() -> WebDriver:
+    """Create a headless Firefox session for scraping without opening a window."""
+    options = Options()
+    options.add_argument("-headless")
+    driver = webdriver.Firefox(options=options)
+    driver.set_window_size(1920, 1080)
+    return driver
 
 def check_price(
     driver: WebDriver,

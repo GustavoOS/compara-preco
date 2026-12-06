@@ -1,14 +1,18 @@
 [project]
 name = "compara-preco"
 version = "0.1.0"
-description = "Add your description here"
+description = "Track product prices across Brazilian retailers"
 readme = "README.md"
 authors = [
     { name = "Gustavo Souza", email = "gustavo.oliveira.souza@outlook.com" }
 ]
 requires-python = ">=3.14"
 dependencies = [
+    "apscheduler>=3.11.0,<4",
+    "alembic>=1.18.0",
     "selenium>=4.54.0",
+    "sqlalchemy>=2.0.0",
+    "textual>=8.0.0",
 ]
 
 [project.scripts]
@@ -17,6 +21,10 @@ compara-preco = "compara_preco:main"
 [build-system]
 requires = ["uv_build>=0.13.13,<0.14.0"]
 build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "compara_preco"
+module-root = "src"
 
 [dependency-groups]
 dev = [

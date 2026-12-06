@@ -1,6 +1,6 @@
 import pytest
 from selenium import webdriver
-from compara_preco.check_price import check_magalu_price, check_price, check_amazon_price
+from compara_preco.check_price import check_magalu_price, check_price, check_amazon_price, create_firefox_driver
 from compara_preco.selectors.netshoes import NETSHOES_SELECTORS, NETSHOES_EXTRACTOR
 from compara_preco.selectors.centauro import CENTAURO_SELECTORS, CENTAURO_EXTRACTOR
 from compara_preco.selectors.mercadolivre import (
@@ -9,7 +9,7 @@ from compara_preco.selectors.mercadolivre import (
 )
 import re
 
-driver = webdriver.Firefox()
+driver = create_firefox_driver()
 
 no_currency_regex = r"(?:\d{1,3}(?:\.\d{3})+|\d+)(?:\.\d{2})?"
 with_currency_symbol_regex = r"R\$\s*(?:\d{1,3}(?:\.\d{3})+|\d+),\d{2}"

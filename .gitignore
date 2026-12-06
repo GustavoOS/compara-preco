@@ -8,3 +8,10 @@ wheels/
 
 # Virtual environments
 .venv
+
+# Local price history
+*.sqlite3
+*.log
+*.log.*
+*.scheduler.pid
+historico-precos.csv
