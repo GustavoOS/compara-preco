@@ -637,7 +637,8 @@ class DiscordSettingsScreen(ButtonArrowNavigation, Screen):
             return
         logger.info("Configurações do Discord salvas channel=%r", channel)
         if len(self.app.screen_stack) > 1 and isinstance(self.app.screen_stack[-2], HomeScreen):
-            self.app.query_one("#home-status", Static).update(f"Discord configurado para #{channel}.")
+            parent = self.app.screen_stack[-2]
+            parent.query_one("#home-status", Static).update(f"Discord configurado para #{channel}.")
         self.app.pop_screen()
 
 

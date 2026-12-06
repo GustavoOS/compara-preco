@@ -622,3 +622,25 @@ def test_cheapest_link_action_is_visible_on_compact_terminal(tmp_path, monkeypat
             assert cheapest.region.height > 0
 
     asyncio.run(interact())
+
+
+def test_saving_discord_settings_returns_home_without_error(tmp_path, monkeypatch):
+    monkeypatch.setenv("COMPARA_PRECO_DB", str(tmp_path / "discord-settings-status.sqlite3"))
+
+    async def interact():
+        app = PriceTrackerApp()
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            await pilot.click("#discord")
+            await pilot.pause()
+
+            settings = app.screen
+            settings.query_one("#webhook").value = "https://discord.com/api/webhooks/123456/token"
+            settings.query_one("#channel").value = "alertas"
+            await pilot.click("#save")
+            await pilot.pause()
+
+            assert isinstance(app.screen, HomeScreen)
+            assert app.operations.get_discord_settings.is_configured()
+
+    asyncio.run(interact())
