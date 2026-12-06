@@ -5,7 +5,7 @@ from pathlib import Path
 
 from compara_preco.monitor import PriceMonitor
 from compara_preco.price_check_adapter import SeleniumPriceCheckRunner
-from compara_preco.scheduler_adapter import DetachedSchedulerAdapter
+from compara_preco.scheduler_adapter import InProcessSchedulerAdapter
 from compara_preco.storage import PriceStore
 from compara_preco.use_cases.cancel_schedule import CancelSchedule
 from compara_preco.use_cases.delete_product import DeleteProduct
@@ -43,7 +43,7 @@ class DatabaseAdapters:
     get_last_check: GetLastCheck
     get_price_history: GetPriceHistory
     export_price_history: ExportPriceHistory
-    scheduler: DetachedSchedulerAdapter
+    scheduler: InProcessSchedulerAdapter
     get_schedule: GetSchedule
     run_price_check: RunPriceCheck
     get_price_check_status: GetPriceCheckStatus
@@ -52,7 +52,7 @@ class DatabaseAdapters:
 def build_database_adapters(database: str | Path = "compara-preco.sqlite3") -> DatabaseAdapters:
     store = PriceStore(database)
     unit_of_work = store.unit_of_work()
-    scheduler = DetachedSchedulerAdapter(store.path)
+    scheduler = InProcessSchedulerAdapter(store.path)
     monitor = PriceMonitor(store)
     runner = SeleniumPriceCheckRunner(monitor)
     return DatabaseAdapters(

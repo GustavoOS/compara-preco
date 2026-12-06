@@ -1,4 +1,4 @@
-"""Save a validated cron schedule and ensure its worker remains active."""
+"""Save one validated cron schedule for the current application session."""
 
 from apscheduler.triggers.cron import CronTrigger
 

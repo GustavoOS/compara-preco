@@ -1,72 +1,104 @@
 # Compara Preço
 
 Aplicativo de terminal em português para acompanhar preços na Magalu, Mercado
-Livre, Amazon, Netshoes e Centauro. Ele reutiliza os seletores e extratores
-Selenium do projeto, gerencia o esquema com SQLAlchemy e migrações Alembic, salva
-cada consulta bem-sucedida no SQLite com seu horário de extração e envia
-alertas via webhook do Discord quando o preço chega ao valor desejado ou sobe
-para pelo menos 10% acima dele.
+Livre, Amazon, Netshoes e Centauro. Ele usa Selenium para consultar os preços,
+salva o histórico no SQLite e envia alertas por webhook do Discord quando o
+preço chega ao valor desejado ou sobe para pelo menos 10% acima dele.
 
-## Run
+## Requisitos
 
-Instale o projeto com [uv](https://docs.astral.sh/uv/), disponibilize o Firefox
-para o Selenium e inicie o aplicativo:
+- [uv](https://docs.astral.sh/uv/)
+- Python 3.14 (selecionado pelo projeto via `.python-version`)
+- Firefox instalado e disponível para o Selenium
+
+Recomenda-se usar o ambiente virtual gerenciado pelo `uv`. Os comandos `uv sync`
+e `uv run` criam e usam automaticamente o ambiente local `.venv`, sem precisar
+ativá-lo manualmente.
+
+## Instalação e execução
+
+Na raiz do projeto:
 
 ```sh
-uv sync
+uv sync --dev
 uv run compara-preco
 ```
 
 O banco padrão é `compara-preco.sqlite3` no diretório atual. Defina
-`COMPARA_PRECO_DB` para usar outro caminho. O campo cron aceita expressões
-padrão de cinco campos e usa o horário local; o valor fica salvo no SQLite. Um
-worker de fundo é iniciado automaticamente e mantém as consultas agendadas
-mesmo depois de fechar a TUI. A consulta também pode ser iniciada manualmente
-pela tela inicial. O worker mantém um navegador headless isolado por loja e
-consulta os links daquela loja em sequência; lojas diferentes são consultadas
-em paralelo. Na tela de agendamento, “Cancelar consultas automáticas” remove o
-cron ativo sem excluir produtos ou histórico; consultas manuais continuam
-disponíveis.
+`COMPARA_PRECO_DB` para usar outro caminho. As migrações Alembic são aplicadas
+automaticamente ao iniciar. Para executá-las manualmente no banco padrão:
 
-As migrações Alembic são aplicadas automaticamente ao iniciar o aplicativo.
-Para executar a revisão manualmente no banco padrão, use
-`uv run alembic upgrade head`.
+```sh
+uv run alembic upgrade head
+```
 
-Cadastre um produto com nome, preço desejado no formato brasileiro (por
-exemplo, `299,90`) e um ou mais links de produto (um por linha). Parâmetros de
-rastreamento e fragmentos são removidos dos links. Depois, é possível adicionar
-outros links ao produto, alterar o preço desejado ou remover o produto junto
-com seu histórico de preços.
+## Acompanhamento e agendamento
 
-Antes do primeiro cadastro, informe e salve a URL do webhook e o nome do canal
-do Discord pela TUI. Essas configurações ficam no banco e podem ser alteradas
-na mesma seção a qualquer momento. A TUI também permite exportar sob demanda o
-histórico de todos os links para CSV, com uma linha para cada preço e horário de
-consulta; escolha o caminho do arquivo na interface. Arquivos existentes não
-são sobrescritos.
+Cadastre um produto com nome, preço desejado no formato brasileiro (por exemplo,
+`299,90`) e um ou mais links de produto, um por linha. Parâmetros de rastreamento
+e fragmentos são removidos dos links. Depois, é possível adicionar outros links,
+alterar o preço desejado ou remover o produto junto com seu histórico.
 
-A tela inicial separa as ações de cadastro, listagem de produtos e preços por
-loja, edição/exclusão, configurações do Discord, agendamento e exportação CSV.
-Na listagem, selecione um produto para ver os preços atuais por loja; as ações
-de editar, parar o acompanhamento e excluir ficam nessa tela. Parar o
-acompanhamento remove permanentemente o produto, links, preços e alertas do
-banco após confirmação. Links mantidos durante a edição preservam o histórico.
+### Configurar o Discord
 
-Os alertas do Discord são enviados uma vez quando cada link de loja entra em
-uma faixa de preço: no preço desejado ou abaixo, ou acima do desejado até o
-limite inclusivo de 10%. Podem se repetir se o preço sair da faixa e cruzar o
-limite novamente. Alterar o preço desejado reinicia o estado dos alertas.
+O aplicativo precisa da URL de um webhook e do nome do canal para exibição. Não
+é necessário criar um bot nem informar token de usuário.
 
-## Verify
+1. No Discord, abra o servidor e o canal onde deseja receber os alertas.
+2. Abra **Editar canal → Integrações → Webhooks** e escolha **Novo webhook**
+   (ou **Criar webhook**).
+3. Dê um nome ao webhook, confirme que ele está associado ao canal desejado e
+   use **Copiar URL do webhook**.
+4. No Compara Preço, abra **Configurações do Discord**. Cole a URL copiada em
+   **URL do webhook HTTPS** e informe em **Nome do canal** o nome do canal,
+   por exemplo `alertas-de-preco` (o `#` é opcional).
+5. Salve as configurações antes de cadastrar produtos.
+
+O webhook é uma credencial secreta: qualquer pessoa com a URL pode publicar no
+canal associado. Não a compartilhe nem a publique; se vazar, remova ou regenere
+o webhook pelas configurações de Integrações do canal. Essas configurações ficam
+salvas no banco local e podem ser alteradas a qualquer momento. A conta precisa
+ter permissão para gerenciar webhooks no servidor; se a opção não aparecer,
+peça a um administrador para criar o webhook e compartilhar a URL em particular.
+
+A consulta pode ser iniciada manualmente ou configurada com uma expressão cron
+de cinco campos, usando o horário local. O agendamento salvo é executado somente
+enquanto o programa estiver aberto; ao reabrir, a frequência é carregada e
+retomada. Há apenas um agendamento ativo por vez: salvar uma nova frequência
+substitui a anterior. Cancelar consultas automáticas mantém produtos e histórico.
+
+Cada consulta bem-sucedida é salva no SQLite com horário de extração. O programa
+usa um navegador headless isolado por loja; consulta os links de cada loja em
+sequência e processa lojas diferentes em paralelo.
+
+## Discord e histórico
+
+Os alertas são enviados uma vez quando cada link de loja entra em uma destas
+faixas: no preço desejado ou abaixo, ou acima do desejado até o limite inclusivo
+de 10%. Podem se repetir se o preço sair da faixa e cruzar o limite novamente.
+Alterar o preço desejado reinicia o estado dos alertas.
+
+A TUI permite exportar sob demanda o histórico de todos os links para CSV, com
+uma linha para cada preço e horário de consulta. O caminho é escolhido na
+interface e arquivos existentes não são sobrescritos.
+
+## Testes
+
+Execute toda a suíte:
+
+```sh
+uv run pytest
+```
+
+Para rodar somente os testes do rastreador:
 
 ```sh
 uv run pytest tests/test_tracker.py
 ```
 
-## Reusable Python API
+## API Python
 
-Application use cases are available independently from Textual and can be wired
-to the SQLAlchemy adapter:
+Os casos de uso podem ser usados sem a interface Textual:
 
 ```python
 from compara_preco.composition import build_database_adapters
@@ -77,7 +109,5 @@ app.run_price_check()
 app.export_price_history.export("historico.csv")
 ```
 
-Product update/deletion, Discord configuration, history, and schedule
-operations are exposed as independent use cases. Selenium extraction, SQLite
-persistence, Textual UI and the detached scheduler stay as separate adapters
-around them.
+Cadastro e edição de produtos, configurações do Discord, histórico e
+agendamento também estão disponíveis por casos de uso independentes.

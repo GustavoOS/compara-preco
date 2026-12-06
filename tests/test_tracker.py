@@ -10,14 +10,6 @@ from compara_preco.composition import build_database_adapters
 from compara_preco.monitor import PriceMonitor, price_to_cents
 from compara_preco.logging_config import configure_logging
 from compara_preco.storage import PriceStore
-from compara_preco.scheduler_worker import (
-    acquire_lock,
-    ensure_worker,
-    lock_path,
-    release_lock,
-    sync_schedule,
-    worker_running,
-)
 from compara_preco.store_links import clean_product_link
 from compara_preco.ui.app import (
     HomeScreen,
@@ -410,7 +402,6 @@ def test_schedule_screen_cancels_automatic_checks_without_deleting_products(tmp_
                 "Produto mantido", "100,00", ["https://www.amazon.com.br/dp/B000123456"]
             )
             app.operations.save_schedule.save("*/5 * * * *")
-            monkeypatch.setattr(app.operations.scheduler, "ensure_running", lambda: "ativo")
             app.push_screen(app.schedule_screen())
             await pilot.pause()
             screen = app.screen
@@ -434,58 +425,44 @@ def test_price_monitor_persists_last_completion_time(tmp_path, monkeypatch):
     assert completed_at.endswith("+00:00")
 
 
-def test_worker_lock_prevents_duplicate_workers(tmp_path):
-    database = tmp_path / "worker.sqlite3"
-    pid_file = lock_path(database)
-
-    assert acquire_lock(pid_file)
-    assert not acquire_lock(pid_file)
-    release_lock(pid_file)
-    assert acquire_lock(pid_file)
-    release_lock(pid_file)
-
-
-def test_worker_reloads_cron_from_database(tmp_path):
-    store = PriceStore(tmp_path / "scheduler.sqlite3")
-    tracker = build_database_adapters(store.path)
-    tracker.save_schedule.save("*/5 * * * *")
-    from apscheduler.schedulers.background import BackgroundScheduler
-
-    scheduler = BackgroundScheduler()
-    scheduler.start(paused=True)
+def test_in_process_scheduler_replaces_and_cancels_the_single_schedule(tmp_path):
+    tracker = build_database_adapters(tmp_path / "scheduler.sqlite3")
+    scheduler = tracker.scheduler
+    scheduler.start(None, tracker.run_price_check)
     try:
-        expression = sync_schedule(scheduler, tracker.get_schedule.get, tracker.save_schedule, tracker.cancel_schedule, tracker.run_price_check)
-        assert expression == "*/5 * * * *"
-        assert scheduler.get_job("price-check") is not None
-        updated = sync_schedule(scheduler, tracker.get_schedule.get, tracker.save_schedule, tracker.cancel_schedule, tracker.run_price_check, expression)
-        assert updated == expression
+        tracker.save_schedule.save("*/5 * * * *")
+        scheduler.set_schedule(tracker.get_schedule.get())
+        first_job = scheduler._scheduler.get_job("price-check")
+        assert first_job is not None
+        assert str(first_job.trigger.fields[6]) == "*/5"
+
         tracker.save_schedule.save("*/10 * * * *")
-        updated = sync_schedule(scheduler, tracker.get_schedule.get, tracker.save_schedule, tracker.cancel_schedule, tracker.run_price_check, expression)
-        assert updated == "*/10 * * * *"
-        assert str(scheduler.get_job("price-check").trigger.fields[6]) == "*/10"
-    finally:
-        scheduler.shutdown(wait=False)
-
-
-def test_worker_removes_scheduled_job_when_cron_is_cleared(tmp_path):
-    store = PriceStore(tmp_path / "cancel-scheduler.sqlite3")
-    tracker = build_database_adapters(store.path)
-    tracker.save_schedule.save("*/5 * * * *")
-    from apscheduler.schedulers.background import BackgroundScheduler
-
-    scheduler = BackgroundScheduler()
-    scheduler.start(paused=True)
-    try:
-        expression = sync_schedule(scheduler, tracker.get_schedule.get, tracker.save_schedule, tracker.cancel_schedule, tracker.run_price_check)
-        assert scheduler.get_job("price-check") is not None
+        scheduler.set_schedule(tracker.get_schedule.get())
+        jobs = scheduler._scheduler.get_jobs()
+        assert len(jobs) == 1
+        assert str(jobs[0].trigger.fields[6]) == "*/10"
 
         tracker.cancel_schedule.cancel()
-        expression = sync_schedule(scheduler, tracker.get_schedule.get, tracker.save_schedule, tracker.cancel_schedule, tracker.run_price_check, expression)
-
-        assert expression == ""
-        assert scheduler.get_job("price-check") is None
+        scheduler.set_schedule(None)
+        assert scheduler._scheduler.get_jobs() == []
     finally:
-        scheduler.shutdown(wait=False)
+        scheduler.shutdown()
+
+
+def test_saved_schedule_runs_only_for_the_application_lifetime(tmp_path):
+    app = PriceTrackerApp(build_database_adapters(tmp_path / "app-schedule.sqlite3"))
+    app.operations.save_schedule.save("* * * * *")
+    scheduler = app.operations.scheduler
+
+    async def interact():
+        async with app.run_test():
+            assert scheduler._scheduler.running
+            jobs = scheduler._scheduler.get_jobs()
+            assert len(jobs) == 1
+            assert jobs[0].id == "price-check"
+
+    asyncio.run(interact())
+    assert not scheduler._scheduler.running
 
 
 def test_price_monitor_runs_one_browser_per_retailer_in_parallel(tmp_path, monkeypatch):
@@ -540,29 +517,6 @@ def test_price_monitor_runs_one_browser_per_retailer_in_parallel(tmp_path, monke
     assert len(drivers) == 2
     assert all(len(retailers) == 1 for retailers in driver_retailers.values())
     assert all(driver.closed for driver in drivers)
-
-
-def test_worker_launch_is_singleton_and_uses_detached_subprocess(tmp_path, monkeypatch):
-    from unittest.mock import Mock
-    import compara_preco.scheduler_worker as worker
-
-    launches = []
-
-    def fake_popen(args, **kwargs):
-        launches.append((args, kwargs))
-        return Mock(pid=99999999)
-
-    monkeypatch.setattr(worker.subprocess, "Popen", fake_popen)
-    monkeypatch.setattr(worker, "_process_is_running", lambda pid: pid == 99999999)
-    database = tmp_path / "detached.sqlite3"
-
-    assert ensure_worker(database)
-    assert not ensure_worker(database)
-    assert len(launches) == 1
-    args, kwargs = launches[0]
-    assert args[-2:] == ["-m", "compara_preco.scheduler_worker"]
-    assert kwargs["start_new_session"] is True
-    assert kwargs["stdin"] is worker.subprocess.DEVNULL
 
 
 def test_home_screen_has_manual_check_and_displays_completion_time(tmp_path, monkeypatch):

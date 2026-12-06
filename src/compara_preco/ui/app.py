@@ -119,8 +119,14 @@ class PriceTrackerApp(App):
         self.operations = operations
 
     def on_mount(self) -> None:
+        self.operations.scheduler.start(
+            self.operations.get_schedule.get(), self.operations.run_price_check
+        )
         self.push_screen(self.home_screen())
         logger.info("TUI iniciada database=%s", self.operations.database.path)
+
+    async def on_unmount(self) -> None:
+        await asyncio.to_thread(self.operations.scheduler.shutdown)
 
     def action_go_home(self) -> None:
         self.switch_screen(self.home_screen())
@@ -167,8 +173,6 @@ class HomeScreen(ButtonArrowNavigation, Screen):
         self._check_was_running = False
 
     def on_mount(self) -> None:
-        self.scheduler.ensure_running()
-
         products = self.list_products.list()
         if not products:
             status = "Nenhum produto cadastrado. Configure o Discord antes do primeiro cadastro."
@@ -660,9 +664,6 @@ class ScheduleScreen(ButtonArrowNavigation, Screen):
 
     def on_mount(self) -> None:
         expression = self.get_schedule.get()
-        if expression is None:
-            self.save_schedule.save("0 * * * *")
-            expression = self.get_schedule.get()
         expression = expression or ""
         self.query_one("#cron", Input).value = expression
         self.query_one("#cancel", Button).disabled = not bool(expression)
@@ -679,16 +680,16 @@ class ScheduleScreen(ButtonArrowNavigation, Screen):
         except ValueError:
             self.query_one("#schedule-status", Static).update("Cron inválido. Exemplo: */15 * * * *")
             return
-        status = self.scheduler.ensure_running()
+        self.scheduler.set_schedule(expression)
         self.query_one("#cancel", Button).disabled = False
         self.query_one("#schedule-status", Static).update(
-            f"Frequência salva: {expression}. Agendamento de fundo: {status}; continua ativo ao fechar a TUI."
+            f"Frequência salva: {expression}. A consulta automática funciona enquanto o programa estiver aberto."
         )
 
     @on(Button.Pressed, "#cancel")
     def cancel(self) -> None:
         self.cancel_schedule.cancel()
-        self.scheduler.ensure_running()
+        self.scheduler.set_schedule(None)
         self.query_one("#cron", Input).value = ""
         self.query_one("#cancel", Button).disabled = True
         self.query_one("#schedule-status", Static).update(
