@@ -60,6 +60,20 @@ def test_price_formats_are_stored_as_exact_cents():
     assert price_to_cents("3998.70") == 399870
 
 
+def test_price_check_status_treats_oserror_as_stale_pid(tmp_path, monkeypatch):
+    tracker = build_database_adapters(tmp_path / "stale-price-check.sqlite3")
+    tracker.database.set_setting("price_check_running_pid", "4692")
+
+    def inaccessible_pid(*_args):
+        raise OSError(11, "invalid process handle")
+
+    monkeypatch.setattr(
+        "compara_preco.use_cases.get_price_check_status.os.kill", inaccessible_pid
+    )
+
+    assert not tracker.get_price_check_status.is_running()
+
+
 def test_core_money_parser_converts_brazilian_currency_to_cents():
     assert parse_money("R$ 2.000,00") == 200000
     assert parse_money("299,90") == 29990
@@ -567,7 +581,8 @@ def test_manual_check_updates_home_status_after_success(tmp_path, monkeypatch):
             app.operations.database.set_setting(
                 "last_check_completed_at", "2026-12-06T12:30:00+00:00"
             )
-            await home._run_check_and_refresh()
+            await pilot.click("#run")
+            await pilot.pause(0.2)
 
             status = str(home.query_one("#home-status").render())
             assert "4 link(s) consultado(s)" in status
@@ -643,12 +658,14 @@ def test_cheapest_link_action_is_visible_on_compact_terminal(tmp_path, monkeypat
     asyncio.run(interact())
 
 
-def test_manual_check_worker_keeps_app_open_after_a_failed_link(tmp_path, monkeypatch):
+def test_manual_check_worker_keeps_app_open_and_logs_browser_failure(tmp_path, monkeypatch, caplog):
     monkeypatch.setenv("COMPARA_PRECO_DB", str(tmp_path / "manual-check-worker.sqlite3"))
 
     async def interact():
-        from selenium.common.exceptions import NoSuchElementException
+        from selenium.common.exceptions import WebDriverException
 
+        check_started = threading.Event()
+        finish_check = threading.Event()
         app = PriceTrackerApp()
         async with app.run_test() as pilot:
             await pilot.pause()
@@ -660,23 +677,48 @@ def test_manual_check_worker_keeps_app_open_after_a_failed_link(tmp_path, monkey
                 "WD40", "100,00", ["https://www.magazineluiza.com.br/p/produto/123/"]
             )
 
-            class DummyDriver:
-                def quit(self):
-                    pass
+            def fail_driver_start():
+                check_started.set()
+                finish_check.wait(5)
+                raise WebDriverException("geckodriver failed to start")
 
-            monkeypatch.setattr(monitor, "create_firefox_driver", DummyDriver)
-
-            def missing_price(*_args):
-                raise NoSuchElementException("product price not found")
-
-            monkeypatch.setattr(monitor, "check_link", missing_price)
+            monkeypatch.setattr(monitor, "create_firefox_driver", fail_driver_start)
 
             await pilot.click("#run")
+            assert await asyncio.to_thread(check_started.wait, 2)
+            assert app.screen is home
+            assert "Consulta em andamento" in str(home.query_one("#home-status").render())
+            finish_check.set()
             await pilot.pause(0.2)
 
             assert app.screen is home
             assert not home.query_one("#run").disabled
             assert "1 falha(s)" in str(home.query_one("#home-status").render())
+            assert "falha ao iniciar Firefox" in caplog.text
+
+    asyncio.run(interact())
+
+
+def test_manual_check_base_exception_does_not_close_tui(tmp_path, monkeypatch):
+    monkeypatch.setenv("COMPARA_PRECO_DB", str(tmp_path / "manual-check-system-exit.sqlite3"))
+
+    async def interact():
+        app = PriceTrackerApp()
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            home = app.screen
+
+            def stop_check(_self):
+                raise SystemExit("simulated query exit")
+
+            monkeypatch.setattr(type(app.operations.run_price_check), "__call__", stop_check)
+
+            await pilot.click("#run")
+            await pilot.pause(0.2)
+
+            assert app.screen is home
+            assert "Falha na consulta" in str(home.query_one("#home-status").render())
+            assert not home.query_one("#run").disabled
 
     asyncio.run(interact())
 

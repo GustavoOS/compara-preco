@@ -24,4 +24,7 @@ class GetPriceCheckStatus:
             return False
         except PermissionError:
             return True
+        except OSError:
+            # Windows may report stale or invalid PIDs with a generic OSError.
+            return False
         return True

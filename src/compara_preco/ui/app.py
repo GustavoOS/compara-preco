@@ -5,6 +5,7 @@ import logging
 import os
 import webbrowser
 from pathlib import Path
+from threading import Thread
 
 from textual import on
 from textual.app import App, ComposeResult
@@ -123,6 +124,9 @@ class PriceTrackerApp(App):
         if operations is None:
             operations = build_database_adapters(os.environ.get("COMPARA_PRECO_DB", "compara-preco.sqlite3"))
         self.operations = operations
+        self._manual_check_running = False
+        self._manual_check_screen: Screen | None = None
+        self._manual_check_thread: Thread | None = None
 
     def on_mount(self) -> None:
         self.operations.scheduler.start(
@@ -132,7 +136,75 @@ class PriceTrackerApp(App):
         logger.info("TUI iniciada database=%s", self.operations.database.path)
 
     async def on_unmount(self) -> None:
+        logger.info("TUI encerrada return_code=%s", self.return_code)
         await asyncio.to_thread(self.operations.scheduler.shutdown)
+
+    def action_quit(self) -> None:
+        logger.info("TUI encerrada pela ação quit")
+        super().action_quit()
+
+    def start_manual_price_check(self, screen: Screen) -> None:
+        if self._manual_check_running:
+            return
+        self._manual_check_running = True
+        self._manual_check_screen = screen
+        try:
+            if isinstance(screen, HomeScreen):
+                screen._manual_check_started()
+            logger.info("Consulta manual solicitada")
+            self._manual_check_thread = Thread(
+                target=self._run_manual_price_check,
+                name="manual-price-check",
+                daemon=True,
+            )
+            self._manual_check_thread.start()
+        except Exception:
+            logger.exception("Falha ao iniciar a consulta manual de preços")
+            self._manual_price_check_finished(
+                "Falha na consulta. Consulte o arquivo de log."
+            )
+
+    def request_manual_price_check(self, screen: Screen) -> None:
+        try:
+            self.call_after_refresh(self.start_manual_price_check, screen)
+        except Exception:
+            logger.exception("Falha ao agendar a consulta manual de preços")
+            if isinstance(screen, HomeScreen):
+                screen._manual_check_finished(
+                    "Falha na consulta. Consulte o arquivo de log."
+                )
+
+    def _run_manual_price_check(self) -> None:
+        try:
+            result = self.operations.run_price_check()
+            completed_at = self.operations.get_last_check.get()
+            time_label = completed_at.replace("T", " ").replace("+00:00", " UTC")
+            status = (
+                f"Consulta concluída: {result.checked_count} link(s) consultado(s); "
+                f"{result.failed_count} falha(s). Última consulta: {time_label}"
+            )
+        except BaseException:
+            logger.exception("Falha na consulta manual de preços")
+            status = "Falha na consulta. Consulte o arquivo de log."
+        try:
+            self.call_from_thread(self._manual_price_check_finished, status)
+        except Exception:
+            logger.exception("Não foi possível atualizar a TUI após a consulta manual")
+
+    def _manual_price_check_finished(self, status: str) -> None:
+        screen = self._manual_check_screen
+        self._manual_check_screen = None
+        self._manual_check_running = False
+        self._manual_check_thread = None
+        if screen not in self.screen_stack:
+            return
+        try:
+            if isinstance(screen, HomeScreen):
+                screen._manual_check_finished(status)
+            elif isinstance(screen, ProductListScreen):
+                screen.refresh_products()
+        except Exception:
+            logger.exception("Falha ao exibir o resultado da consulta manual")
 
     def action_go_home(self) -> None:
         self.switch_screen(self.home_screen())
@@ -141,13 +213,13 @@ class PriceTrackerApp(App):
         ops = self.operations
         return HomeScreen(
             ops.list_products, ops.get_last_check, ops.get_price_check_status,
-            ops.scheduler, ops.run_price_check, ops.get_discord_settings,
+            ops.scheduler, ops.get_discord_settings,
         )
 
     def product_list_screen(self, select_for_edit: bool = False) -> "ProductListScreen":
         ops = self.operations
         return ProductListScreen(ops.list_products, ops.get_product, ops.get_product_prices,
-                                 ops.get_discord_settings, ops.delete_product, ops.run_price_check,
+                                 ops.get_discord_settings, ops.delete_product,
                                  select_for_edit)
 
     def product_form_screen(self, product_id: int | None = None) -> "ProductFormScreen":
@@ -168,13 +240,12 @@ class PriceTrackerApp(App):
 
 class HomeScreen(ButtonArrowNavigation, Screen):
     def __init__(self, list_products, get_last_check, get_price_check_status, scheduler,
-                 run_price_check, get_discord_settings) -> None:
+                 get_discord_settings) -> None:
         super().__init__()
         self.list_products = list_products
         self.get_last_check = get_last_check
         self.get_price_check_status = get_price_check_status
         self.scheduler = scheduler
-        self.run_price_check = run_price_check
         self.get_discord_settings = get_discord_settings
         self._check_was_running = False
 
@@ -242,26 +313,17 @@ class HomeScreen(ButtonArrowNavigation, Screen):
 
     @on(Button.Pressed, "#run")
     def run_check(self) -> None:
+        self.app.request_manual_price_check(self)
+
+    def _manual_check_started(self) -> None:
         self.query_one("#run", Button).disabled = True
         self._check_was_running = True
         self.query_one("#home-status", Static).update("Consulta em andamento…")
-        self.run_worker(self._run_check_and_refresh, name="home-price-check")
 
-    async def _run_check_and_refresh(self) -> None:
-        try:
-            result = await asyncio.to_thread(self.run_price_check)
-            completed_at = self.get_last_check.get()
-            time_label = completed_at.replace("T", " ").replace("+00:00", " UTC")
-            self.query_one("#home-status", Static).update(
-                f"Consulta concluída: {result.checked_count} link(s) consultado(s); "
-                f"{result.failed_count} falha(s). Última consulta: {time_label}"
-            )
-        except Exception:
-            logger.exception("Falha na consulta manual de preços")
-            self.query_one("#home-status", Static).update("Falha na consulta. Consulte o arquivo de log.")
-        finally:
-            self.query_one("#run", Button).disabled = False
-            self._check_was_running = False
+    def _manual_check_finished(self, status: str) -> None:
+        self.query_one("#home-status", Static).update(status)
+        self.query_one("#run", Button).disabled = False
+        self._check_was_running = False
 
     def _check_finished(self, completed_at: str) -> None:
         self.query_one("#run", Button).disabled = False
@@ -296,14 +358,13 @@ class HomeScreen(ButtonArrowNavigation, Screen):
 
 class ProductListScreen(ButtonArrowNavigation, Screen):
     def __init__(self, list_products, get_product, get_product_prices, get_discord_settings,
-                 delete_product, run_price_check, select_for_edit: bool = False) -> None:
+                 delete_product, select_for_edit: bool = False) -> None:
         super().__init__()
         self.list_products = list_products
         self.get_product = get_product
         self.get_product_prices = get_product_prices
         self.get_discord_settings = get_discord_settings
         self.delete_product = delete_product
-        self.run_price_check = run_price_check
         self.select_for_edit = select_for_edit
         self.selected_id: int | None = None
         self.cheapest_url: str | None = None
@@ -455,11 +516,7 @@ class ProductListScreen(ButtonArrowNavigation, Screen):
 
     @on(Button.Pressed, "#run")
     def run_check(self) -> None:
-        self.run_worker(self._run_list_check, name="list-price-check")
-
-    async def _run_list_check(self) -> None:
-        await asyncio.to_thread(self.run_price_check)
-        self.refresh_products()
+        self.app.request_manual_price_check(self)
 
     def select_product_by_id(self, product_id: int) -> None:
         table = self.query_one("#products-table", DataTable)

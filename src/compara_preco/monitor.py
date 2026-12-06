@@ -162,6 +162,7 @@ class PriceMonitor:
         driver = None
         checked = failed = 0
         try:
+            logger.info("run_id=%s iniciando Firefox retailer=%s", run_id, retailer)
             driver = create_firefox_driver()
         except Exception:
             logger.exception(
