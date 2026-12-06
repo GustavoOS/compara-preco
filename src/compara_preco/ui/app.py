@@ -8,7 +8,7 @@ from pathlib import Path
 
 from textual import on
 from textual.app import App, ComposeResult
-from textual.containers import Horizontal, Vertical
+from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen, Screen
 from textual.widgets import Button, DataTable, Footer, Header, Input, Label, Static, TextArea
 
@@ -92,8 +92,14 @@ class PriceTrackerApp(App):
     .actions { height: auto; margin: 1 0; }
     .actions Button { margin-right: 1; }
     .field-label { margin-top: 1; color: $text-muted; }
+    .product-form .field-label { margin-top: 0; }
+    .discord-settings .field-label { margin-top: 0; }
     Input { margin-bottom: 1; }
+    .product-form Input { margin-bottom: 0; }
+    .discord-settings Input { margin-bottom: 0; }
     #links { height: 1fr; min-height: 7; }
+    .product-form #links { height: 7; min-height: 3; }
+    .product-form #product-form-content { height: 1fr; }
     #products-table { height: 1fr; min-height: 4; }
     .home-actions { height: auto; margin: 1 0; }
     .home-actions Button { width: 1fr; min-width: 0; height: 3; margin-right: 1; }
@@ -517,16 +523,16 @@ class ProductFormScreen(ButtonArrowNavigation, Screen):
         self.product_id = product_id
 
     def compose(self) -> ComposeResult:
-        with Vertical(classes="page"):
-            yield Header()
+        with Vertical(classes="page product-form"):
             yield Label("Editar produto" if self.product_id else "Cadastrar produto", variant="primary")
-            yield Label("Nome do produto", classes="field-label")
-            yield Input(id="name", placeholder="Ex.: Tênis de corrida")
-            yield Label("Preço desejado (R$)", classes="field-label")
-            yield Input(id="target", placeholder="Ex.: 299,90")
-            yield Label("Links das lojas (um por linha)", classes="field-label")
-            yield TextArea(id="links", soft_wrap=True)
-            yield Static(id="form-status")
+            with VerticalScroll(id="product-form-content"):
+                yield Label("Nome do produto", classes="field-label")
+                yield Input(id="name", placeholder="Ex.: Tênis de corrida")
+                yield Label("Preço desejado (R$)", classes="field-label")
+                yield Input(id="target", placeholder="Ex.: 299,90")
+                yield Label("Links das lojas (um por linha)", classes="field-label")
+                yield TextArea(id="links", soft_wrap=True)
+                yield Static(id="form-status")
             with Horizontal(classes="form-actions"):
                 yield Button("Salvar", id="save", variant="primary")
                 yield Button("Cancelar", id="cancel")
@@ -594,10 +600,9 @@ class DiscordSettingsScreen(ButtonArrowNavigation, Screen):
         self.save_discord_settings = save_discord_settings
 
     def compose(self) -> ComposeResult:
-        with Vertical(classes="page"):
-            yield Header()
+        with Vertical(classes="page discord-settings"):
             yield Label("Configurações do Discord", variant="primary")
-            yield Static("O canal é identificador para exibição; o webhook define o destino real da mensagem.")
+            yield Static("Canal é apenas um rótulo; webhook define o destino.")
             yield Label("URL do webhook HTTPS", classes="field-label")
             yield Input(id="webhook", password=True)
             yield Label("Nome do canal", classes="field-label")

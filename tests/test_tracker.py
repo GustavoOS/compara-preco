@@ -5,6 +5,7 @@ import time
 from unittest.mock import patch
 
 from compara_preco import monitor
+from compara_preco.check_price import create_firefox_driver
 from compara_preco.core.money import parse_money
 from compara_preco.composition import build_database_adapters
 from compara_preco.monitor import PriceMonitor, price_to_cents
@@ -18,6 +19,24 @@ from compara_preco.ui.app import (
     PriceTrackerApp,
     ScheduleScreen,
 )
+
+
+def test_firefox_driver_is_visible_by_default(monkeypatch):
+    captured = {}
+
+    class FakeDriver:
+        def set_window_size(self, *_args):
+            pass
+
+    def create_driver(options):
+        captured["options"] = options
+        return FakeDriver()
+
+    monkeypatch.setattr("compara_preco.check_price.webdriver.Firefox", create_driver)
+
+    create_firefox_driver()
+
+    assert "-headless" not in captured["options"].arguments
 
 
 def test_clean_product_link_strips_tracking_and_identifies_store():
@@ -624,6 +643,44 @@ def test_cheapest_link_action_is_visible_on_compact_terminal(tmp_path, monkeypat
     asyncio.run(interact())
 
 
+def test_manual_check_worker_keeps_app_open_after_a_failed_link(tmp_path, monkeypatch):
+    monkeypatch.setenv("COMPARA_PRECO_DB", str(tmp_path / "manual-check-worker.sqlite3"))
+
+    async def interact():
+        from selenium.common.exceptions import NoSuchElementException
+
+        app = PriceTrackerApp()
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            home = app.screen
+            app.operations.save_discord_settings.save(
+                "https://discord.com/api/webhooks/123456/token", "alertas"
+            )
+            app.operations.register_product.register(
+                "WD40", "100,00", ["https://www.magazineluiza.com.br/p/produto/123/"]
+            )
+
+            class DummyDriver:
+                def quit(self):
+                    pass
+
+            monkeypatch.setattr(monitor, "create_firefox_driver", DummyDriver)
+
+            def missing_price(*_args):
+                raise NoSuchElementException("product price not found")
+
+            monkeypatch.setattr(monitor, "check_link", missing_price)
+
+            await pilot.click("#run")
+            await pilot.pause(0.2)
+
+            assert app.screen is home
+            assert not home.query_one("#run").disabled
+            assert "1 falha(s)" in str(home.query_one("#home-status").render())
+
+    asyncio.run(interact())
+
+
 def test_saving_discord_settings_returns_home_without_error(tmp_path, monkeypatch):
     monkeypatch.setenv("COMPARA_PRECO_DB", str(tmp_path / "discord-settings-status.sqlite3"))
 
@@ -642,5 +699,51 @@ def test_saving_discord_settings_returns_home_without_error(tmp_path, monkeypatc
 
             assert isinstance(app.screen, HomeScreen)
             assert app.operations.get_discord_settings.is_configured()
+
+    asyncio.run(interact())
+
+
+def test_discord_save_button_fits_compact_terminal(tmp_path, monkeypatch):
+    monkeypatch.setenv("COMPARA_PRECO_DB", str(tmp_path / "discord-button-layout.sqlite3"))
+
+    async def interact():
+        app = PriceTrackerApp()
+        async with app.run_test(size=(80, 16)) as pilot:
+            await pilot.pause()
+            await pilot.click("#discord")
+            await pilot.pause()
+
+            save = app.screen.query_one("#save")
+            assert save.region.height > 0
+            assert save.region.bottom <= app.size.height
+            assert "Salvar" in app.export_screenshot()
+
+    asyncio.run(interact())
+
+
+def test_product_form_links_and_save_are_visible_on_compact_terminal(tmp_path, monkeypatch):
+    monkeypatch.setenv("COMPARA_PRECO_DB", str(tmp_path / "compact-product-form.sqlite3"))
+
+    async def interact():
+        app = PriceTrackerApp()
+        async with app.run_test(size=(80, 16)) as pilot:
+            await pilot.pause()
+            app.push_screen(app.product_form_screen())
+            await pilot.pause()
+
+            screenshot = app.export_screenshot()
+            assert "Salvar" in screenshot
+            save = app.screen.query_one("#save")
+            assert save.region.bottom <= app.size.height
+
+            content = app.screen.query_one("#product-form-content")
+            assert content.is_scrollable
+            await pilot.press("pagedown")
+            await pilot.pause()
+
+            screenshot = app.export_screenshot()
+            assert content.scroll_y > 0
+            assert "Links" in screenshot
+            assert "Salvar" in screenshot
 
     asyncio.run(interact())
